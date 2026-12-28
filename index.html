@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #000; color: #eee; font-family: sans-serif; }
+  #wrap { display: flex; height: 100%; padding: 1vh; }
+  #left { display: flex; flex-direction: column; width: 32%; margin-right: 1vh; text-align: center; }
+  #clockBox, .slot, #right { background: #1b1b1b; border-radius: 1.5vh; }
+  #clockBox { padding: 2vh 0; }
+  #date { font-size: 3vw; color: #bbb; }
+  #clock { font-size: 8vw; font-weight: bold; line-height: 1.2; }
+  .slot { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; margin-top: 1vh; border: 0.6vh solid #1b1b1b; }
+  .slot .label { font-size: 3.5vw; margin-right: 2vw; }
+  .slot .side { font-size: 12vh; line-height: 1.1; font-weight: bold; }
+  .slot.now { background: #0d3b66; border-color: #4da3ff; }
+  #right { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 2vh; }
+  .day { display: flex; flex: none; padding: 0.6vh 0; border-top: 1px solid #333; }
+  .day:first-child { border-top: 0; }
+  .head { width: 11vw; flex: none; font-size: 2.2vw; font-weight: bold; }
+  .sun { color: #ff7b7b; } .sat { color: #7bb7ff; }
+  .events { flex: 1; min-width: 0; font-size: 3.2vh; line-height: 1.4; }
+  .ev { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .time { display: inline-block; width: 9vh; color: #aaa; }
+  .dim { color: #777; }
+  .more { flex: none; font-size: 2.4vh; text-align: right; }
+  #status { font-size: 2vh; color: #777; text-align: right; padding: 0.3vh 0; }
+  #status.error { color: #ff7b7b; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="left">
+    <div id="clockBox"><div id="date"></div><div id="clock"></div></div>
+    <div class="slot" id="s0"><span class="label">朝</span><span class="side"></span></div>
+    <div class="slot" id="s1"><span class="label">昼</span><span class="side"></span></div>
+    <div class="slot" id="s2"><span class="label">夕</span><span class="side"></span></div>
+  </div>
+  <div id="right"><div id="list" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden"></div><div id="status">読み込み中…</div></div>
+</div>
+<script>
+  // ===== 設定 =====
+  var BASE_DATE = [2026, 12, 27];  // この日が「朝:左 昼:右 夕:左」
+  var NOON_HOUR = 11;              // 昼の開始時刻
+  var EVENING_HOUR = 15;           // 夕の開始時刻
+  var MAX_EVENTS = 20;             // 表示する予定の最大件数
+  var DAYS_AHEAD = 7;              // 今日から何日後まで表示するか
+  var FETCH_MINUTES = 15;           // 予定の再取得間隔
+  // ================
+
+  var WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+  var data = null;
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function key(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+
+  function el(cls, text) {
+    var e = document.createElement('div');
+    e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function drawClock() {
+    var now = new Date();
+    document.getElementById('date').textContent =
+      (now.getMonth() + 1) + '月' + now.getDate() + '日(' + WEEK[now.getDay()] + ')';
+    document.getElementById('clock').textContent = pad(now.getHours()) + ':' + pad(now.getMinutes());
+
+    var diff = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+      - Date.UTC(BASE_DATE[0], BASE_DATE[1] - 1, BASE_DATE[2])) / 86400000);
+    var sides = Math.abs(diff % 2) === 0 ? ['左', '右', '左'] : ['右', '左', '右'];
+    var h = now.getHours();
+    var current = h < NOON_HOUR ? 0 : (h < EVENING_HOUR ? 1 : 2);
+    for (var i = 0; i < 3; i++) {
+      var slot = document.getElementById('s' + i);
+      slot.querySelector('.side').textContent = sides[i];
+      slot.className = 'slot' + (i === current ? ' now' : '');
+    }
+  }
+
+  // 今日から順に、最大 limit 件を描画する。戻り値は描画した件数
+  function render(limit) {
+    var now = new Date();
+    var list = document.getElementById('list');
+    var count = 0, rest = 0;
+    list.innerHTML = '';
+    for (var i = 0; i <= DAYS_AHEAD; i++) {
+      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+      var events = data && data[key(d)];
+      if (events && i === 0) {
+        // 今日は終わった予定を省く
+        events = events.filter(function (ev) { return ev.time === '終日' || ev.end > now.getTime(); });
+      }
+      // 今日は常に表示し、明日以降は予定がある日だけ表示する
+      if (i > 0 && (!events || events.length === 0)) continue;
+      var shown = events ? Math.min(events.length, limit - count) : 0;
+      if (events) rest += events.length - shown;
+      if (i > 0 && shown === 0) continue;
+
+      var row = el('day');
+      var color = d.getDay() === 0 ? ' sun' : (d.getDay() === 6 ? ' sat' : '');
+      var name = i === 0 ? '今日' : (d.getMonth() + 1) + '/' + d.getDate();
+      row.appendChild(el('head' + color, name + '(' + WEEK[d.getDay()] + ')'));
+      var box = el('events');
+      if (!events) box.appendChild(el('ev dim', '未取得'));
+      else if (events.length === 0) box.appendChild(el('ev dim', '予定なし'));
+      for (var j = 0; j < shown; j++) {
+        var line = el('ev');
+        var time = document.createElement('span');
+        time.className = 'time';
+        time.textContent = events[j].time;
+        line.appendChild(time);
+        line.appendChild(document.createTextNode(events[j].title));
+        box.appendChild(line);
+      }
+      count += shown;
+      row.appendChild(box);
+      list.appendChild(row);
+    }
+    if (rest > 0) list.appendChild(el('more dim', '他' + rest + '件'));
+    return count;
+  }
+
+  // 画面に収まるまで件数を減らす
+  function drawList() {
+    var list = document.getElementById('list');
+    var count = render(MAX_EVENTS);
+    while (count > 0 && list.scrollHeight > list.clientHeight) {
+      count = render(count - 1);
+    }
+  }
+
+  function fetchData() {
+    var status = document.getElementById('status');
+    google.script.run
+      .withSuccessHandler(function (result) {
+        data = result;
+        var now = new Date();
+        status.className = '';
+        status.textContent = '最終更新 ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+        drawList();
+      })
+      .withFailureHandler(function () {
+        status.className = 'error';
+        status.textContent = status.textContent.replace(/ (取得に失敗)$/, '') + ' 取得に失敗';
+      })
+      .getSchedule();
+  }
+
+  drawClock();
+  drawList();
+  fetchData();
+  setInterval(function () { drawClock(); drawList(); }, 10000);
+  setInterval(fetchData, FETCH_MINUTES * 60000);
+</script>
+</body>
+</html>
