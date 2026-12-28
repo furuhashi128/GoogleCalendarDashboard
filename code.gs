@@ -5,9 +5,8 @@
 //   'xxxx@group.calendar.google.com'
 // ];
 
-var CALENDAR_IDS = ['primary',
+var CALENDAR_IDS = ['primary'
 ];
-
 var TZ = 'Asia/Tokyo';
 
 function doGet() {
@@ -49,4 +48,14 @@ function getSchedule() {
     days[Utilities.formatDate(start, TZ, 'yyyy-MM-dd')] = list;
   }
   return days;
+}
+
+// ===== 左右の入れ替え状態を保存・取得 =====
+function getFlip() {
+  return PropertiesService.getScriptProperties().getProperty('flip') === '1';
+}
+
+function setFlip(flip) {
+  PropertiesService.getScriptProperties().setProperty('flip', flip ? '1' : '0');
+  return !!flip;
 }

@@ -11,20 +11,30 @@
   #clockBox { padding: 2vh 0; }
   #date { font-size: 3vw; color: #bbb; }
   #clock { font-size: 8vw; font-weight: bold; line-height: 1.2; }
-  .slot { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; margin-top: 1vh; border: 0.6vh solid #1b1b1b; }
+  .slot { cursor: pointer; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; margin-top: 1vh; border: 0.6vh solid #1b1b1b; }
   .slot .label { font-size: 3.5vw; margin-right: 2vw; }
   .slot .side { font-size: 12vh; line-height: 1.1; font-weight: bold; }
   .slot.now { background: #0d3b66; border-color: #4da3ff; }
+  #left { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  #hint { font-size: 1.6vw; color: #999; padding: 1vh 0 0; }
+  #hint.notice { color: #4da3ff; font-weight: bold; }
+  #hint.error { color: #ff7b7b; font-weight: bold; }
   #right { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 2vh; }
+  #today { flex: none; max-height: 60%; overflow-y: auto; border-bottom: 2px solid #666; }
+  #later { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #today .head { width: 15vw; font-size: 3.1vw; }
+  #today .events { font-size: 4.5vh; }
+  #today .ev { display: flex; white-space: normal; }
+  #today .time { flex: none; }
+  #today .title { flex: 1; min-width: 0; word-wrap: break-word; }
   .day { display: flex; flex: none; padding: 0.6vh 0; border-top: 1px solid #333; }
   .day:first-child { border-top: 0; }
   .head { width: 11vw; flex: none; font-size: 2.2vw; font-weight: bold; }
   .sun { color: #ff7b7b; } .sat { color: #7bb7ff; }
   .events { flex: 1; min-width: 0; font-size: 3.2vh; line-height: 1.4; }
   .ev { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .time { display: inline-block; width: 9vh; color: #aaa; }
+  .time { display: inline-block; width: 3.2em; color: #aaa; }
   .dim { color: #777; }
-  .more { flex: none; font-size: 2.4vh; text-align: right; }
   #status { font-size: 2vh; color: #777; text-align: right; padding: 0.3vh 0; }
   #status.error { color: #ff7b7b; }
 </style>
@@ -36,21 +46,25 @@
     <div class="slot" id="s0"><span class="label">朝</span><span class="side"></span></div>
     <div class="slot" id="s1"><span class="label">昼</span><span class="side"></span></div>
     <div class="slot" id="s2"><span class="label">夕</span><span class="side"></span></div>
+    <div id="hint">長押し2秒で左右を入替</div>
   </div>
-  <div id="right"><div id="list" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden"></div><div id="status">読み込み中…</div></div>
+  <div id="right"><div id="today"></div><div id="later"></div><div id="status">読み込み中…</div></div>
 </div>
 <script>
   // ===== 設定 =====
-  var BASE_DATE = [2026, 12, 27];  // この日が「朝:左 昼:右 夕:左」
+  var BASE_DATE = [2026, 12, 28];  // この日が「朝:左 昼:右 夕:左」(長押しで入れ替え可)
   var NOON_HOUR = 11;              // 昼の開始時刻
   var EVENING_HOUR = 15;           // 夕の開始時刻
-  var MAX_EVENTS = 20;             // 表示する予定の最大件数
   var DAYS_AHEAD = 7;              // 今日から何日後まで表示するか
-  var FETCH_MINUTES = 15;           // 予定の再取得間隔
+  var FETCH_MINUTES = 5;           // 予定の再取得間隔
+  var PRESS_SECONDS = 2;           // 長押しの秒数
+  var BACK_SECONDS = 60;           // 触らないと先頭に戻るまでの秒数
   // ================
 
   var WEEK = ['日', '月', '火', '水', '木', '金', '土'];
   var data = null;
+  var flip = null;      // 左右の入れ替え状態(GASから取得するまでは null)
+  var saving = false;
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function key(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -73,6 +87,8 @@
     var sides = Math.abs(diff % 2) === 0 ? ['左', '右', '左'] : ['右', '左', '右'];
     var h = now.getHours();
     var current = h < NOON_HOUR ? 0 : (h < EVENING_HOUR ? 1 : 2);
+    if (flip) sides = sides.map(function (s) { return s === '右' ? '左' : '右'; });
+    if (flip === null) sides = ['－', '－', '－'];
     for (var i = 0; i < 3; i++) {
       var slot = document.getElementById('s' + i);
       slot.querySelector('.side').textContent = sides[i];
@@ -80,12 +96,36 @@
     }
   }
 
-  // 今日から順に、最大 limit 件を描画する。戻り値は描画した件数
-  function render(limit) {
+  function eventLine(ev) {
+    var line = el('ev');
+    var time = document.createElement('span');
+    time.className = 'time';
+    time.textContent = ev.time;
+    var title = document.createElement('span');
+    title.className = 'title';
+    title.textContent = ev.title;
+    line.appendChild(time);
+    line.appendChild(title);
+    return line;
+  }
+
+  function dayRow(d, isToday, events) {
+    var row = el('day');
+    var color = d.getDay() === 0 ? ' sun' : (d.getDay() === 6 ? ' sat' : '');
+    var name = isToday ? '今日' : (d.getMonth() + 1) + '/' + d.getDate();
+    row.appendChild(el('head' + color, name + '(' + WEEK[d.getDay()] + ')'));
+    var box = el('events');
+    if (!events) box.appendChild(el('ev dim', '未取得'));
+    else if (events.length === 0) box.appendChild(el('ev dim', '予定なし'));
+    else events.forEach(function (ev) { box.appendChild(eventLine(ev)); });
+    row.appendChild(box);
+    return row;
+  }
+
+  var drawn = '';
+  function drawList() {
     var now = new Date();
-    var list = document.getElementById('list');
-    var count = 0, rest = 0;
-    list.innerHTML = '';
+    var days = [];
     for (var i = 0; i <= DAYS_AHEAD; i++) {
       var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
       var events = data && data[key(d)];
@@ -93,44 +133,109 @@
         // 今日は終わった予定を省く
         events = events.filter(function (ev) { return ev.time === '終日' || ev.end > now.getTime(); });
       }
-      // 今日は常に表示し、明日以降は予定がある日だけ表示する
-      if (i > 0 && (!events || events.length === 0)) continue;
-      var shown = events ? Math.min(events.length, limit - count) : 0;
-      if (events) rest += events.length - shown;
-      if (i > 0 && shown === 0) continue;
-
-      var row = el('day');
-      var color = d.getDay() === 0 ? ' sun' : (d.getDay() === 6 ? ' sat' : '');
-      var name = i === 0 ? '今日' : (d.getMonth() + 1) + '/' + d.getDate();
-      row.appendChild(el('head' + color, name + '(' + WEEK[d.getDay()] + ')'));
-      var box = el('events');
-      if (!events) box.appendChild(el('ev dim', '未取得'));
-      else if (events.length === 0) box.appendChild(el('ev dim', '予定なし'));
-      for (var j = 0; j < shown; j++) {
-        var line = el('ev');
-        var time = document.createElement('span');
-        time.className = 'time';
-        time.textContent = events[j].time;
-        line.appendChild(time);
-        line.appendChild(document.createTextNode(events[j].title));
-        box.appendChild(line);
-      }
-      count += shown;
-      row.appendChild(box);
-      list.appendChild(row);
+      days.push({ key: key(d), date: d, events: events });
     }
-    if (rest > 0) list.appendChild(el('more dim', '他' + rest + '件'));
-    return count;
+    // 内容が変わらないときは描き直さない(スクロール位置を保つため)
+    var signature = JSON.stringify(days);
+    if (signature === drawn) return;
+    drawn = signature;
+
+    var today = document.getElementById('today');
+    var later = document.getElementById('later');
+    var todayTop = today.scrollTop, laterTop = later.scrollTop;
+    today.innerHTML = '';
+    later.innerHTML = '';
+    today.appendChild(dayRow(days[0].date, true, days[0].events));
+    days.slice(1).forEach(function (day) {
+      // 明日以降は予定がある日だけ表示する
+      if (day.events && day.events.length) later.appendChild(dayRow(day.date, false, day.events));
+    });
+    today.scrollTop = todayTop;
+    later.scrollTop = laterTop;
   }
 
-  // 画面に収まるまで件数を減らす
-  function drawList() {
-    var list = document.getElementById('list');
-    var count = render(MAX_EVENTS);
-    while (count > 0 && list.scrollHeight > list.clientHeight) {
-      count = render(count - 1);
-    }
+  // ===== 触らなければ先頭に戻る =====
+  var backTimer = null;
+  function scheduleBack() {
+    clearTimeout(backTimer);
+    backTimer = setTimeout(function () {
+      document.getElementById('today').scrollTop = 0;
+      document.getElementById('later').scrollTop = 0;
+    }, BACK_SECONDS * 1000);
   }
+  ['today', 'later'].forEach(function (id) {
+    document.getElementById(id).addEventListener('scroll', scheduleBack);
+    document.getElementById(id).addEventListener('touchstart', scheduleBack);
+  });
+
+  // ===== 左右の入れ替え =====
+  var hintTimer = null;
+  function showHint(text, cls) {
+    var hint = document.getElementById('hint');
+    clearTimeout(hintTimer);
+    hint.textContent = text;
+    hint.className = cls;
+    hintTimer = setTimeout(function () {
+      hint.textContent = '長押し2秒で左右を入替';
+      hint.className = '';
+    }, 3000);
+  }
+
+  function loadFlip() {
+    google.script.run
+      .withSuccessHandler(function (value) {
+        if (saving) return;
+        flip = value;
+        drawClock();
+      })
+      .getFlip();
+  }
+
+  function toggleFlip() {
+    if (flip === null || saving) return;
+    var before = flip;
+    saving = true;
+    flip = !before;
+    drawClock();
+    showHint('保存中…', 'notice');
+    google.script.run
+      .withSuccessHandler(function () {
+        saving = false;
+        showHint('入れ替えました', 'notice');
+      })
+      .withFailureHandler(function () {
+        saving = false;
+        flip = before;
+        drawClock();
+        showHint('保存できませんでした', 'error');
+      })
+      .setFlip(!before);
+  }
+
+  var pressTimer = null, startX = 0, startY = 0;
+  function cancelPress() { clearTimeout(pressTimer); }
+  function startPress(x, y) {
+    cancelPress();
+    startX = x;
+    startY = y;
+    pressTimer = setTimeout(toggleFlip, PRESS_SECONDS * 1000);
+  }
+  [0, 1, 2].forEach(function (i) {
+    var slot = document.getElementById('s' + i);
+    slot.addEventListener('touchstart', function (e) {
+      e.preventDefault();
+      startPress(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    slot.addEventListener('touchmove', function (e) {
+      if (Math.abs(e.touches[0].clientX - startX) > 30 || Math.abs(e.touches[0].clientY - startY) > 30) cancelPress();
+    });
+    slot.addEventListener('touchend', cancelPress);
+    slot.addEventListener('touchcancel', cancelPress);
+    slot.addEventListener('mousedown', function (e) { startPress(e.clientX, e.clientY); });
+    slot.addEventListener('mouseup', cancelPress);
+    slot.addEventListener('mouseleave', cancelPress);
+    slot.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  });
 
   function fetchData() {
     var status = document.getElementById('status');
@@ -152,8 +257,9 @@
   drawClock();
   drawList();
   fetchData();
+  loadFlip();
   setInterval(function () { drawClock(); drawList(); }, 10000);
-  setInterval(fetchData, FETCH_MINUTES * 60000);
+  setInterval(function () { fetchData(); loadFlip(); }, FETCH_MINUTES * 60000);
 </script>
 </body>
 </html>
