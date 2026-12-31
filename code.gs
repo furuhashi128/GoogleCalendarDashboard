@@ -4,6 +4,7 @@
 //   'primary',
 //   'xxxx@group.calendar.google.com'
 // ];
+// 定期イベントのカレンダーIDはここには含めない
 
 var CALENDAR_IDS = ['primary'
 ];
@@ -58,4 +59,21 @@ function getFlip() {
 function setFlip(flip) {
   PropertiesService.getScriptProperties().setProperty('flip', flip ? '1' : '0');
   return !!flip;
+}
+
+// ===== 定期イベント(ゴミの日など) =====
+var ROUTINE_CALENDAR_NAME = '定期イベント';
+
+function getRoutine() {
+  var cal = CalendarApp.getCalendarsByName(ROUTINE_CALENDAR_NAME)[0];
+  if (!cal) return null;
+  var now = new Date();
+  var days = {};
+  // 通信できないまま日付が変わっても表示できるよう、3日分を返す
+  for (var i = 0; i < 3; i++) {
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    days[Utilities.formatDate(day, TZ, 'yyyy-MM-dd')] =
+      cal.getEventsForDay(day).map(function (ev) { return ev.getTitle(); });
+  }
+  return days;
 }

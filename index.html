@@ -7,15 +7,24 @@
   html, body { height: 100%; overflow: hidden; background: #000; color: #eee; font-family: sans-serif; }
   #wrap { display: flex; height: 100%; padding: 1vh; }
   #left { display: flex; flex-direction: column; width: 32%; margin-right: 1vh; text-align: center; }
-  #clockBox, .slot, #right { background: #1b1b1b; border-radius: 1.5vh; }
-  #clockBox { padding: 2vh 0; }
-  #date { font-size: 3vw; color: #bbb; }
-  #clock { font-size: 8vw; font-weight: bold; line-height: 1.2; }
-  .slot { cursor: pointer; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; margin-top: 1vh; border: 0.6vh solid #1b1b1b; }
-  .slot .label { font-size: 3.5vw; margin-right: 2vw; }
-  .slot .side { font-size: 12vh; line-height: 1.1; font-weight: bold; }
-  .slot.now { background: #0d3b66; border-color: #4da3ff; }
-  #left { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  #clockBox, #routine, .slot, #right { background: #1b1b1b; border-radius: 1.5vh; }
+  #clockBox { padding: 1vh 0; }
+  #routine { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; margin-top: 1vh; padding: 0.5vh 1vw; text-align: left; }
+  .rday { display: flex; line-height: 1.2; }
+  .rday + .rday { border-top: 1px solid #444; margin-top: 0.5vh; padding-top: 0.5vh; }
+  .rlabel { flex: none; width: 2.4em; }
+  .rbody { flex: 1; min-width: 0; word-wrap: break-word; }
+  .rtoday { font-size: 5.2vh; font-weight: bold; color: #ffd166; }
+  .rnext { font-size: 3.8vh; color: #bbb; }
+  #date { font-size: 2.6vw; color: #bbb; }
+  #clock { font-size: 6.5vw; font-weight: bold; line-height: 1.2; }
+  .slot { cursor: pointer; flex: none; height: 9vh; touch-action: none; display: flex; align-items: center; justify-content: center; margin-top: 1vh; border: 0.6vh solid #1b1b1b; }
+  .slot .label { font-size: 2.4vw; margin-right: 2vw; }
+  .slot .side { font-size: 6.5vh; line-height: 1.1; font-weight: bold; }
+  .slot.now { height: 16vh; background: #0d3b66; border-color: #4da3ff; }
+  .slot.now .label { font-size: 3.5vw; }
+  .slot.now .side { font-size: 10vh; }
+  #left { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #hint { font-size: 1.6vw; color: #999; padding: 1vh 0 0; }
   #hint.notice { color: #4da3ff; font-weight: bold; }
   #hint.error { color: #ff7b7b; font-weight: bold; }
@@ -43,6 +52,7 @@
 <div id="wrap">
   <div id="left">
     <div id="clockBox"><div id="date"></div><div id="clock"></div></div>
+    <div id="routine"></div>
     <div class="slot" id="s0"><span class="label">朝</span><span class="side"></span></div>
     <div class="slot" id="s1"><span class="label">昼</span><span class="side"></span></div>
     <div class="slot" id="s2"><span class="label">夕</span><span class="side"></span></div>
@@ -65,6 +75,7 @@
   var data = null;
   var flip = null;      // 左右の入れ替え状態(GASから取得するまでは null)
   var saving = false;
+  var routine;          // 定期イベント(undefined: 未取得、null: カレンダーがない)
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function key(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -161,12 +172,52 @@
     backTimer = setTimeout(function () {
       document.getElementById('today').scrollTop = 0;
       document.getElementById('later').scrollTop = 0;
+      document.getElementById('routine').scrollTop = 0;
     }, BACK_SECONDS * 1000);
   }
-  ['today', 'later'].forEach(function (id) {
+  ['today', 'later', 'routine'].forEach(function (id) {
     document.getElementById(id).addEventListener('scroll', scheduleBack);
     document.getElementById(id).addEventListener('touchstart', scheduleBack);
   });
+
+  // ===== 定期イベント =====
+  var drawnRoutine = '';
+  function drawRoutine() {
+    var now = new Date();
+    var days = [0, 1].map(function (i) {
+      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+      var titles = routine && routine[key(d)];
+      return !titles ? ['…'] : (titles.length ? titles : ['なし']);
+    });
+    // 内容が変わらないときは描き直さない(スクロール位置を保つため)
+    var signature = JSON.stringify([routine === null, days]);
+    if (signature === drawnRoutine) return;
+    drawnRoutine = signature;
+
+    var box = document.getElementById('routine');
+    box.innerHTML = '';
+    if (routine === null) {
+      box.appendChild(el('rnext', '「定期イベント」カレンダーがありません'));
+      return;
+    }
+    days.forEach(function (titles, i) {
+      var row = el('rday ' + (i === 0 ? 'rtoday' : 'rnext'));
+      row.appendChild(el('rlabel', i === 0 ? '今日' : '明日'));
+      var body = el('rbody');
+      titles.forEach(function (title) { body.appendChild(el('', title)); });
+      row.appendChild(body);
+      box.appendChild(row);
+    });
+  }
+
+  function loadRoutine() {
+    google.script.run
+      .withSuccessHandler(function (value) {
+        routine = value;
+        drawRoutine();
+      })
+      .getRoutine();
+  }
 
   // ===== 左右の入れ替え =====
   var hintTimer = null;
@@ -256,10 +307,12 @@
 
   drawClock();
   drawList();
+  drawRoutine();
   fetchData();
   loadFlip();
-  setInterval(function () { drawClock(); drawList(); }, 10000);
-  setInterval(function () { fetchData(); loadFlip(); }, FETCH_MINUTES * 60000);
+  loadRoutine();
+  setInterval(function () { drawClock(); drawList(); drawRoutine(); }, 10000);
+  setInterval(function () { fetchData(); loadFlip(); loadRoutine(); }, FETCH_MINUTES * 60000);
 </script>
 </body>
 </html>
