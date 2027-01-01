@@ -77,3 +77,21 @@ function getRoutine() {
   }
   return days;
 }
+
+
+// ===== 祝日 =====
+var HOLIDAY_CALENDAR_ID = 'ja.japanese#holiday@group.v.calendar.google.com';
+
+function getHolidays() {
+  var cal = CalendarApp.getCalendarById(HOLIDAY_CALENDAR_ID);
+  if (!cal) return null;
+  var now = new Date();
+  var days = {};
+  for (var i = 0; i < 3; i++) {
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    days[Utilities.formatDate(day, TZ, 'yyyy-MM-dd')] = cal.getEventsForDay(day).map(function (ev) {
+      return { title: ev.getTitle(), official: ev.getDescription() === '祝日' };
+    });
+  }
+  return days;
+}
